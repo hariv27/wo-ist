@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wo Ist — a live map of Germany</title>
+<meta name="description" content="Wo Ist — pick a category (churches, museums, castles, and more) and see them appear live on a map of Germany, sourced from OpenStreetMap.">
+<meta name="og:title" content="Wo Ist — a live map of Germany">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" crossorigin="anonymous"></script>
+
+<style>
+:root{
+  --void:#0B1210;
+  --void-soft:#111B18;
+  --paper:#F5F1E6;
+  --paper-dim:#E7E0CE;
+  --moss:#2F6D5C;
+  --moss-bright:#3F8B75;
+  --amber:#3F8B75;
+  --coral:#D9634A;
+  --mist:#8A9A94;
+  --line:rgba(245,241,230,.14);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  background:var(--void);
+  color:var(--paper);
+  font-family:'Inter',system-ui,sans-serif;
+  line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+::selection{background:var(--amber);color:var(--void)}
+.mono{font-family:'IBM Plex Mono',monospace}
+.display{font-family:'Fraunces',serif}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{animation-duration:.001ms !important;transition-duration:.001ms !important}
+}
+
+/* ---------- Top nav ---------- */
+.topnav{
+  position:absolute;top:0;left:0;right:0;z-index:100;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:22px 32px;
+  mix-blend-mode:difference;
+}
+.brand{font-family:'Fraunces',serif;font-weight:600;font-size:15px;letter-spacing:.02em;color:var(--paper)}
+.brand em{font-style:italic;color:var(--amber)}
+.topnav .coords{font-size:11px;letter-spacing:.08em;color:var(--paper)}
+
+/* ---------- Hero ---------- */
+.hero{position:relative;height:100vh;min-height:640px;overflow:hidden}
+#heroMap{position:absolute;inset:0}
+.hero-veil{
+  position:absolute;inset:0;z-index:5;background:var(--void);
+  clip-path:polygon(0 0,100% 0,100% 100%,0 100%);
+}
+.hero-scrim{
+  position:absolute;inset:0;z-index:6;pointer-events:none;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 46%, rgba(11,18,16,.62) 0%, rgba(11,18,16,.32) 45%, transparent 72%),
+    linear-gradient(180deg, rgba(11,18,16,.35) 0%, transparent 22%, transparent 78%, rgba(11,18,16,.4) 100%);
+}
+.hero-content{
+  position:relative;z-index:10;height:100%;
+  display:flex;flex-direction:column;justify-content:center;align-items:center;
+  text-align:center;padding:0 24px;
+  pointer-events:none;
+}
+.hero-eyebrow{
+  font-family:'IBM Plex Mono',monospace;font-size:12px;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--paper);margin-bottom:20px;opacity:0;
+  text-shadow:0 2px 14px rgba(11,18,16,.85);
+}
+.hero h1{
+  font-family:'Fraunces',serif;font-weight:600;font-style:italic;
+  font-size:clamp(2.6rem,8vw,5.6rem);line-height:1.02;letter-spacing:-.01em;
+  max-width:16ch;opacity:0;color:var(--paper);
+  text-shadow:0 4px 24px rgba(11,18,16,.9),0 2px 8px rgba(11,18,16,.7);
+}
+.hero h1 .rule{font-style:normal;color:var(--amber)}
+.hero-sub{
+  margin-top:22px;max-width:44ch;color:var(--paper-dim);font-size:1.05rem;opacity:0;
+  text-shadow:0 2px 14px rgba(11,18,16,.85);
+}
+.hero-cta{margin-top:38px;opacity:0;pointer-events:auto}
+.btn{
+  display:inline-flex;align-items:center;gap:10px;
+  font-family:'IBM Plex Mono',monospace;font-size:13px;letter-spacing:.06em;
+  padding:14px 26px;border-radius:2px;border:1.5px solid var(--paper);
+  color:var(--paper);background:transparent;cursor:pointer;
+  transition:background .2s ease,color .2s ease,border-color .2s ease;
+}
+.btn:hover{background:var(--paper);color:var(--void)}
+.btn.primary{background:var(--amber);border-color:var(--amber);color:var(--paper);font-weight:600}
+.btn.primary:hover{background:#56A78D;border-color:#56A78D}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:disabled:hover{background:transparent;color:var(--paper)}
+
+.hero-readout{
+  position:absolute;bottom:28px;left:32px;z-index:10;
+  font-size:11px;letter-spacing:.06em;color:var(--paper);
+  text-shadow:0 2px 10px rgba(11,18,16,.85);
+}
+.hero-readout b{color:var(--paper);font-weight:500}
+.scroll-cue{
+  position:absolute;bottom:26px;right:32px;z-index:10;
+  display:flex;flex-direction:column;align-items:center;gap:8px;
+  font-family:'IBM Plex Mono',monospace;font-size:10.5px;letter-spacing:.18em;
+  color:var(--mist);text-transform:uppercase;
+  text-shadow:0 2px 10px rgba(11,18,16,.85);
+}
+.scroll-cue .chev{animation:bob 1.8s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(6px)}}
+
+/* ---------- Chooser ---------- */
+.chooser{
+  position:relative;max-width:1120px;margin:0 auto;padding:130px 32px 110px;
+}
+.sec-eyebrow{
+  font-family:'IBM Plex Mono',monospace;font-size:12px;letter-spacing:.2em;
+  text-transform:uppercase;color:var(--coral);margin-bottom:14px;
+}
+.chooser h2{
+  font-family:'Fraunces',serif;font-weight:600;font-size:clamp(1.9rem,4.4vw,2.9rem);
+  max-width:30ch;letter-spacing:-.01em;
+}
+.chooser .lede{margin-top:16px;max-width:52ch;color:var(--mist)}
+
+.cat-grid{
+  margin-top:56px;
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;
+}
+.cat-card{
+  position:relative;border:1px solid var(--line);border-radius:4px;
+  padding:26px 22px 22px;cursor:pointer;background:var(--void-soft);
+  transform:translateY(28px);opacity:0;
+  transition:border-color .25s ease,transform .35s cubic-bezier(.2,.8,.2,1),background .25s ease;
+  will-change:transform;
+}
+.cat-card:hover{border-color:var(--amber);background:#152420}
+.cat-card .icon{font-size:26px;display:block}
+.cat-card h3{
+  font-family:'Fraunces',serif;font-weight:600;font-size:1.12rem;margin-top:16px;
+}
+.cat-card p{color:var(--mist);font-size:.87rem;margin-top:6px}
+.cat-card .go{
+  margin-top:16px;font-family:'IBM Plex Mono',monospace;font-size:11px;
+  letter-spacing:.1em;color:var(--amber);text-transform:uppercase;
+  opacity:0;transform:translateX(-6px);transition:opacity .2s ease,transform .2s ease;
+}
+.cat-card:hover .go{opacity:1;transform:translateX(0)}
+.cat-card.active{border-color:var(--amber);background:#182922}
+
+/* ---------- Map view ---------- */
+.mapview{
+  position:relative;border-top:1px solid var(--line);
+  min-height:100vh;display:flex;flex-direction:column;
+}
+.mv-toolbar{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  padding:22px 32px;border-bottom:1px solid var(--line);
+}
+.mv-title{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.mv-title .k{font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.16em;color:var(--mist);text-transform:uppercase}
+.mv-title h3{font-family:'Fraunces',serif;font-weight:600;font-size:1.35rem}
+.mv-controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.mv-count{
+  font-family:'IBM Plex Mono',monospace;font-size:12.5px;color:var(--paper-dim);
+  border:1px solid var(--line);border-radius:20px;padding:6px 14px;
+}
+.mv-count b{color:var(--amber)}
+.mv-status{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--mist)}
+
+.mv-body{position:relative;flex:1;display:flex;min-height:560px}
+#exploreMap{flex:1;position:relative}
+.mv-sidebar{
+  width:300px;flex:none;border-left:1px solid var(--line);
+  background:var(--void-soft);overflow-y:auto;max-height:640px;
+}
+.mv-sidebar-empty{padding:28px 22px;color:var(--mist);font-size:.9rem}
+.result-row{
+  padding:14px 20px;border-bottom:1px solid var(--line);cursor:pointer;
+  transition:background .15s ease,border-left-color .15s ease;
+  border-left:3px solid transparent;
+}
+.result-row:hover{background:#182922}
+.result-row.active{background:#20362D;border-left-color:var(--amber)}
+.result-row.active .name{color:var(--amber)}
+.result-row .name{font-size:.92rem;font-weight:500}
+.result-row .meta{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--mist);margin-top:3px}
+
+.drop-pin{
+  filter:drop-shadow(0 3px 8px rgba(0,0,0,.5));
+  cursor:pointer;
+}
+.drop-pin-animate{
+  animation:pinDrop .5s cubic-bezier(.34,1.56,.64,1);
+  transform-origin:bottom center;
+}
+@keyframes pinDrop{
+  0%{transform:translateY(-24px) scale(.5);opacity:0}
+  60%{transform:translateY(2px) scale(1.05);opacity:1}
+  100%{transform:translateY(0) scale(1)}
+}
+
+.attribution{
+  padding:12px 32px;font-size:11px;color:var(--mist);border-top:1px solid var(--line);
+}
+.attribution a{color:var(--mist)}
+
+@media(max-width:760px){
+  .mv-body{flex-direction:column}
+  .mv-sidebar{width:100%;max-height:260px;border-left:none;border-top:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div id="heroMap"></div>
+  <div class="hero-veil" id="heroVeil"></div>
+  <div class="hero-scrim"></div>
+  <div class="hero-content">
+    <div class="hero-eyebrow mono" id="hEyebrow">Live from OpenStreetMap</div>
+    <h1 id="hHeadline">Ask the map<br><span class="rule">anything.</span></h1>
+    <p class="hero-sub" id="hSub">Every church, castle, and lake in Germany — pick a category, point at a place, and watch it appear.</p>
+    <div class="hero-cta" id="hCta"><a href="#explore" class="btn primary">Start exploring ↓</a></div>
+  </div>
+  <div class="hero-readout mono" id="heroReadout">move your cursor over the map</div>
+  <div class="scroll-cue">
+    <span>Scroll</span>
+    <span class="chev">↓</span>
+  </div>
+</header>
+
+<section class="chooser" id="explore">
+  <div class="sec-eyebrow">§ Choose your search</div>
+  <h2>What do you want to find?</h2>
+  <p class="lede">Eight categories, sourced live from OpenStreetMap. Pick one, point the map at a part of Germany, and search that area.</p>
+
+  <div class="cat-grid" id="catGrid"></div>
+</section>
+
+<section class="mapview" id="mapview">
+  <div class="mv-toolbar">
+    <div class="mv-title">
+      <span class="k mono">Now viewing</span>
+      <h3 id="mvTitle">Pick a category above</h3>
+    </div>
+    <div class="mv-controls">
+      <span class="mv-count" id="mvCount"><b>0</b> found</span>
+      <span class="mv-status mono" id="mvStatus"></span>
+      <button class="btn" id="clearBtn" disabled>Clear</button>
+      <button class="btn primary" id="searchBtn" disabled>Search this area</button>
+    </div>
+  </div>
+  <div class="mv-body">
+    <div id="exploreMap"></div>
+    <div class="mv-sidebar" id="sidebar">
+      <div class="mv-sidebar-empty">Pick a category above, then pan or zoom the map to any part of Germany and hit "Search this area." Move around and search again as often as you like — each search only covers what's currently on screen.</div>
+    </div>
+  </div>
+  <div class="attribution mono">
+    Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> ·
+    tiles by <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>
+  </div>
+</section>
+
+<script>
+/* ═══════════════════════════════════════════════════════════
+   CATEGORIES — each maps a friendly label to an Overpass QL
+   filter fragment. Add more by copying a block.
+═══════════════════════════════════════════════════════════ */
+const CATEGORIES = [
+  { key:"church", icon:"⛪", label:"Churches", desc:"Places of Christian worship", color:"#D9634A",
+    ql:'nwr["amenity"="place_of_worship"]["religion"="christian"]' },
+  { key:"museum", icon:"🖼️", label:"Museums", desc:"Museums & galleries", color:"#3F8B75",
+    ql:'nwr["tourism"="museum"]' },
+  { key:"fuel", icon:"⛽", label:"Gas Stations", desc:"Fuel stations", color:"#E0A458",
+    ql:'nwr["amenity"="fuel"]' },
+  { key:"hospital", icon:"🏥", label:"Hospitals", desc:"Hospitals & clinics", color:"#E2555B",
+    ql:'nwr["amenity"="hospital"]' },
+  { key:"castle", icon:"🏰", label:"Castles", desc:"Castles & fortifications", color:"#C9A227",
+    ql:'nwr["historic"="castle"]' },
+  { key:"lake", icon:"🌊", label:"Lakes", desc:"Natural lakes", color:"#0E3A56",
+    lineMode:true, noDot:true,
+    ql:'nwr["natural"="water"]["water"="lake"]' },
+  { key:"supermarket", icon:"🛒", label:"Supermarkets", desc:"Grocery stores", color:"#7BA23F",
+    ql:'nwr["shop"="supermarket"]' },
+  { key:"pharmacy", icon:"💊", label:"Pharmacies", desc:"Pharmacies", color:"#9B6FB5",
+    ql:'nwr["amenity"="pharmacy"]' },
+];
+
+const GERMANY_CENTER = [10.4515, 51.1657];
+// Real bounding box for Germany, with a little padding so border regions aren't cut off
+const GERMANY_BOUNDS = [
+  [3.5, 45.5],  // southwest — a bit past Germany's actual SW corner
+  [17.0, 56.5], // northeast — a bit past Germany's actual NE corner
+];
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+window.addEventListener("error", (e) => {
+  console.error("Caught error:", e.message, e.filename, e.lineno, e.error);
+});
+
+/* ═══════════════════════════════════════════════════════════
+   HERO MAP — ambient tilted map behind the curtain-lift reveal
+═══════════════════════════════════════════════════════════ */
+if (typeof maplibregl === "undefined") {
+  document.body.innerHTML =
+    '<div style="padding:60px;font-family:sans-serif;color:#F5F1E6;background:#0B1210;min-height:100vh">' +
+    '<h1 style="font-size:1.4rem">Map library failed to load</h1>' +
+    '<p style="margin-top:12px;color:#8A9A94;max-width:520px">This usually means an ad-blocker or privacy extension blocked the CDN request. Try disabling extensions for this page, or open it in a private/incognito window, then refresh.</p>' +
+    '</div>';
+  throw new Error("maplibregl failed to load from CDN");
+}
+
+const heroMap = new maplibregl.Map({
+  container: "heroMap",
+  style: "https://tiles.openfreemap.org/styles/liberty",
+  center: GERMANY_CENTER,
+  zoom: 5.4,
+  pitch: 55,
+  bearing: -12,
+  maxBounds: GERMANY_BOUNDS,
+  interactive: false,
+  attributionControl: false,
+});
+
+heroMap.on("mousemove", (e) => {
+  const { lng, lat } = e.lngLat;
+  const txt = `${lat.toFixed(4)}°N · ${lng.toFixed(4)}°E`;
+  document.getElementById("heroReadout").textContent = txt;
+});
+
+if (!reduceMotion) {
+  let bearing = -12;
+  function ambientSpin() {
+    bearing += 0.015;
+    heroMap.setBearing(bearing);
+    requestAnimationFrame(ambientSpin);
+  }
+  heroMap.on("load", () => requestAnimationFrame(ambientSpin));
+}
+
+/* ═══════════════════════════════════════════════════════════
+   HERO LOAD SEQUENCE — curtain lift + headline stagger
+═══════════════════════════════════════════════════════════ */
+window.addEventListener("load", () => {
+  const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
+  tl.to("#heroVeil", {
+      clipPath: "polygon(0 0, 100% 0, 100% 0%, 0 0%)",
+      duration: 1.1,
+      delay: 0.3,
+      ease: "power4.inOut",
+    })
+    .to("#hEyebrow", { opacity: 1, y: 0, duration: 0.6 }, "-=0.5")
+    .to("#hHeadline", { opacity: 1, duration: 0.8 }, "-=0.4")
+    .to("#hSub", { opacity: 1, duration: 0.7 }, "-=0.5")
+    .to("#hCta", { opacity: 1, duration: 0.6 }, "-=0.4");
+});
+
+/* ═══════════════════════════════════════════════════════════
+   CATEGORY GRID — build cards, stagger-reveal on scroll
+═══════════════════════════════════════════════════════════ */
+const catGrid = document.getElementById("catGrid");
+CATEGORIES.forEach((cat) => {
+  const card = document.createElement("div");
+  card.className = "cat-card";
+  card.dataset.key = cat.key;
+  card.innerHTML = `
+    <span class="icon">${cat.icon}</span>
+    <h3>${cat.label}</h3>
+    <div class="go mono">Search this →</div>
+  `;
+  card.addEventListener("click", () => selectCategory(cat.key));
+  catGrid.appendChild(card);
+});
+
+if (!reduceMotion && window.gsap && window.ScrollTrigger) {
+  gsap.registerPlugin(ScrollTrigger);
+  gsap.to(".cat-card", {
+    scrollTrigger: { trigger: "#catGrid", start: "top 85%" },
+    opacity: 1,
+    y: 0,
+    duration: 0.6,
+    stagger: 0.06,
+    ease: "power3.out",
+  });
+} else {
+  document.querySelectorAll(".cat-card").forEach((c) => {
+    c.style.opacity = 1;
+    c.style.transform = "none";
+  });
+}
+
+// subtle tilt-on-hover micro-interaction
+document.querySelectorAll(".cat-card").forEach((card) => {
+  card.addEventListener("mousemove", (e) => {
+    if (reduceMotion) return;
+    const r = card.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width - 0.5;
+    const py = (e.clientY - r.top) / r.height - 0.5;
+    card.style.transform = `perspective(600px) rotateX(${py * -6}deg) rotateY(${px * 6}deg) translateY(-2px)`;
+  });
+  card.addEventListener("mouseleave", () => {
+    card.style.transform = "translateY(0)";
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════
+   EXPLORE MAP — the real, interactive results map
+═══════════════════════════════════════════════════════════ */
+const exploreMap = new maplibregl.Map({
+  container: "exploreMap",
+  style: "https://tiles.openfreemap.org/styles/liberty",
+  center: [13.405, 52.52], // Berlin — a reasonable starting scale for a first search
+  zoom: 11,
+  maxBounds: GERMANY_BOUNDS, // MapLibre auto-derives the correct min zoom from this
+  attributionControl: false,
+});
+exploreMap.addControl(new maplibregl.NavigationControl(), "top-right");
+
+// Calculate the exact zoom level where all of Germany fits on screen, and use
+// that as the hard floor — more reliable than guessing a fixed number, since
+// it accounts for the actual size/aspect ratio of the map panel.
+function updateMinZoomForGermany() {
+  const fit = exploreMap.cameraForBounds(GERMANY_BOUNDS, { padding: 0 });
+  if (fit && typeof fit.zoom === "number") {
+    exploreMap.setMinZoom(fit.zoom);
+  }
+}
+exploreMap.on("load", updateMinZoomForGermany);
+window.addEventListener("resize", () => {
+  if (exploreMap.loaded()) updateMinZoomForGermany();
+});
+
+/* ═══════════════════════════════════════════════════════════
+   GREY-OUT MASK — dims everything outside Germany's real border
+   (not just a rectangle). Falls back gracefully if the boundary
+   data source is unreachable — the rest of the app still works.
+═══════════════════════════════════════════════════════════ */
+async function addGermanyMask(map) {
+  try {
+    const res = await fetch(
+      "https://nominatim.openstreetmap.org/search?country=Germany&format=json&polygon_geojson=1&limit=1&featuretype=country"
+    );
+    if (!res.ok) throw new Error("boundary fetch failed: " + res.status);
+    const results = await res.json();
+    const geometry = results && results[0] && results[0].geojson;
+    if (!geometry || (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon")) {
+      throw new Error("Nominatim returned no usable boundary geometry");
+    }
+    const shape = { type: "Feature", properties: {}, geometry };
+    const masked = turf.mask(shape); // world rectangle with Germany cut out as a hole
+
+    map.addSource("germany-mask", { type: "geojson", data: masked });
+    map.addLayer({
+      id: "germany-mask-layer",
+      type: "fill",
+      source: "germany-mask",
+      paint: { "fill-color": "#0B1210", "fill-opacity": 0.72 },
+    });
+  } catch (err) {
+    console.warn("Germany mask unavailable, continuing without it:", err);
+  }
+}
+
+exploreMap.on("load", () => addGermanyMask(exploreMap));
+
+const MIN_SEARCH_ZOOM = 9; // below this, a query would cover too wide an area and time out
+
+let currentCategory = null;
+let currentPointFeatures = []; // last rendered points — used to look up fly-to targets by __idx
+let currentLineFeatures = []; // last rendered lines — fallback fly-to target for no-dot categories (lakes)
+const searchBtn = document.getElementById("searchBtn");
+const mvTitle = document.getElementById("mvTitle");
+const mvCount = document.getElementById("mvCount");
+const mvStatus = document.getElementById("mvStatus");
+const sidebar = document.getElementById("sidebar");
+
+function selectCategory(key) {
+  const cat = CATEGORIES.find((c) => c.key === key);
+  if (!cat) return;
+  currentCategory = cat;
+
+  document.querySelectorAll(".cat-card").forEach((c) => {
+    c.classList.toggle("active", c.dataset.key === key);
+  });
+
+  mvTitle.textContent = cat.label + " in Germany";
+  searchBtn.disabled = false;
+  clearBtn.disabled = false;
+  mvStatus.textContent = "";
+
+  document.getElementById("mapview").scrollIntoView({ behavior: "smooth" });
+
+  // make sure we're at a searchable zoom before the first auto-search
+  if (exploreMap.getZoom() < MIN_SEARCH_ZOOM) {
+    exploreMap.flyTo({ center: [13.405, 52.52], zoom: 11, duration: 900 });
+  }
+
+  // first search happens automatically after the scroll/fly settles
+  setTimeout(() => runSearch(), 1000);
+}
+
+searchBtn.addEventListener("click", runSearch);
+
+const clearBtn = document.getElementById("clearBtn");
+clearBtn.addEventListener("click", clearAll);
+
+function clearAll() {
+  currentCategory = null;
+  currentPointFeatures = [];
+  currentLineFeatures = [];
+  document.querySelectorAll(".cat-card").forEach((c) => c.classList.remove("active"));
+
+  mvTitle.textContent = "Pick a category above";
+  mvCount.innerHTML = `<b>0</b> found`;
+  mvStatus.textContent = "";
+  searchBtn.disabled = true;
+  clearBtn.disabled = true;
+
+  if (exploreMap.getSource("results-points")) {
+    exploreMap.getSource("results-points").setData({ type: "FeatureCollection", features: [] });
+  }
+  if (exploreMap.getSource("results-lines")) {
+    exploreMap.getSource("results-lines").setData({ type: "FeatureCollection", features: [] });
+  }
+  clearSelectedMarker();
+
+  sidebar.innerHTML = `<div class="mv-sidebar-empty">Pick a category above, then pan or zoom the map to any part of Germany and hit "Search this area." Move around and search again as often as you like — each search only covers what's currently on screen.</div>`;
+}
+
+// Multiple public Overpass mirrors — the main one rate-limits fairly
+// aggressively under repeated use, so we fall back through backups
+// automatically instead of just failing.
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+];
+
+async function fetchFromOverpass(query) {
+  let lastError = null;
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        body: "data=" + encodeURIComponent(query),
+      });
+      if (res.status === 429 || res.status === 504) {
+        lastError = new Error(`${endpoint} is busy (${res.status})`);
+        continue; // try the next mirror
+      }
+      if (!res.ok) throw new Error(`${endpoint} returned ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error("All Overpass endpoints failed");
+}
+
+async function runSearch() {
+  if (!currentCategory) return;
+
+  if (exploreMap.getZoom() < MIN_SEARCH_ZOOM) {
+    mvStatus.textContent = "Zoom in a bit closer before searching — the current area is too large.";
+    return;
+  }
+
+  searchBtn.disabled = true;
+  mvStatus.textContent = "Searching OpenStreetMap…";
+  mvCount.innerHTML = `<b>…</b> found`;
+
+  const b = exploreMap.getBounds();
+  const bbox = `${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`;
+  const filters = currentCategory.ql
+    .split(";")
+    .filter(Boolean)
+    .map((f) => `${f}(${bbox})(area.de);`)
+    .join("\n  ");
+
+  const query = `
+    [out:json][timeout:25];
+    area["ISO3166-1"="DE"][admin_level=2]->.de;
+    (
+      ${filters}
+    );
+    out geom 400;
+  `;
+
+  try {
+    const data = await fetchFromOverpass(query);
+    if (data.remark && /timed out|timeout/i.test(data.remark)) {
+      mvStatus.textContent = "That search timed out — try zooming in to a smaller area.";
+      mvCount.innerHTML = `<b>0</b> found`;
+      return;
+    }
+    clearSelectedMarker();
+    renderResults(data.elements || []);
+  } catch (err) {
+    mvStatus.textContent = `Couldn't reach OpenStreetMap (${err.message}) — try again shortly.`;
+    mvCount.innerHTML = `<b>0</b> found`;
+    console.error(err);
+  } finally {
+    searchBtn.disabled = false;
+  }
+}
+
+function centroidOf(coords) {
+  let sx = 0, sy = 0;
+  coords.forEach(([x, y]) => { sx += x; sy += y; });
+  return [sx / coords.length, sy / coords.length];
+}
+
+// Turns raw Overpass elements into map-ready points/lines.
+// - Point-style categories (most of them): any shape collapses to a single
+//   centered dot — no outlines, easy to spot.
+// - Line-mode categories (lakes, hiking trails): keep the real outline AND
+//   add a center dot on top of it, sharing the same __idx so clicking
+//   either one selects the same sidebar entry.
+function elementsToGeoJSON(elements) {
+  const points = [];
+  const lines = [];
+  const registry = []; // registry[idx] = { name } — one entry per real-world place
+  const nameToIdx = new Map(); // reuse an idx when the same named place appears twice in one search
+  const dotted = new Set(); // idxs that already have a center dot placed
+
+  function register(name) {
+    const isGeneric = name === currentCategory.label; // e.g. multiple unnamed "Lakes" shouldn't merge
+    if (!isGeneric && nameToIdx.has(name)) return nameToIdx.get(name);
+    const idx = registry.length;
+    registry.push({ name });
+    if (!isGeneric) nameToIdx.set(name, idx);
+    return idx;
+  }
+
+  function addDot(idx, coords) {
+    if (dotted.has(idx)) return; // one dot per place, even if OSM stored it as several records
+    points.push({ type: "Feature", geometry: { type: "Point", coordinates: coords }, properties: { name: registry[idx].name, __idx: idx } });
+    dotted.add(idx);
+  }
+
+  // coordsLists: one or more coordinate arrays belonging to the SAME
+  // real-world place (a simple way has one; a multi-part relation — a lake
+  // with islands, a multi-piece nature reserve — can have several).
+  function handleShape(coordsLists, name) {
+    const valid = coordsLists.filter((c) => c && c.length >= 2);
+    if (!valid.length) return;
+    const idx = register(name);
+    let allCoords = [];
+    valid.forEach((coords) => {
+      allCoords = allCoords.concat(coords);
+      if (currentCategory.lineMode) {
+        lines.push({
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: coords },
+          properties: { name, __idx: idx },
+        });
+      }
+    });
+    // Outline categories can opt out of dots entirely (noDot) — lakes just
+    // want their true shape traced, no marker cluttering it.
+    if (!(currentCategory.lineMode && currentCategory.noDot)) {
+      addDot(idx, centroidOf(allCoords));
+    }
+  }
+
+  elements.forEach((el) => {
+    const name = (el.tags && el.tags.name) || currentCategory.label;
+    if (el.type === "node") {
+      const idx = register(name);
+      addDot(idx, [el.lon, el.lat]);
+    } else if (el.type === "way" && el.geometry && el.geometry.length) {
+      handleShape([el.geometry.map((g) => [g.lon, g.lat])], name);
+    } else if (el.type === "relation" && el.members) {
+      // A relation (multi-polygon lake, named hiking route, big campus) is
+      // made of several member ways — treat them together as ONE place.
+      const coordsLists = el.members
+        .filter((m) => m.type === "way" && m.geometry && m.geometry.length)
+        .map((m) => m.geometry.map((g) => [g.lon, g.lat]));
+      handleShape(coordsLists, name);
+    }
+  });
+
+  return { points, lines, registry };
+}
+
+function handleMapFeatureClick(e) {
+  if (!e.features || !e.features.length) return;
+  const idx = e.features[0].properties.__idx;
+  const row = sidebar.querySelector(`.result-row[data-index="${idx}"]`);
+  if (row) {
+    row.click();
+  }
+}
+
+function renderResults(elements) {
+  const { points, lines, registry } = elementsToGeoJSON(elements);
+  currentPointFeatures = points;
+  currentLineFeatures = lines;
+
+  mvCount.innerHTML = `<b>${registry.length}</b> found`;
+  mvStatus.textContent = elements.length >= 400
+    ? "Showing first 400 — zoom in for a more focused search."
+    : "";
+
+  const color = currentCategory.color;
+
+  // points source/layer
+  if (exploreMap.getSource("results-points")) {
+    exploreMap.getSource("results-points").setData({ type: "FeatureCollection", features: points });
+  } else {
+    exploreMap.addSource("results-points", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: points },
+    });
+    exploreMap.addLayer({
+      id: "results-points-layer",
+      type: "circle",
+      source: "results-points",
+      paint: {
+        "circle-radius": 6,
+        "circle-color": color,
+        "circle-stroke-width": 1.5,
+        "circle-stroke-color": "#0B1210",
+        "circle-opacity": 0,
+        "circle-opacity-transition": { duration: 500 },
+      },
+    });
+    exploreMap.on("click", "results-points-layer", handleMapFeatureClick);
+    exploreMap.on("mouseenter", "results-points-layer", () => (exploreMap.getCanvas().style.cursor = "pointer"));
+    exploreMap.on("mouseleave", "results-points-layer", () => (exploreMap.getCanvas().style.cursor = ""));
+  }
+  exploreMap.setPaintProperty("results-points-layer", "circle-color", color);
+  requestAnimationFrame(() => exploreMap.setPaintProperty("results-points-layer", "circle-opacity", 0.9));
+
+  // line source/layer (trails, lakes only — see lineMode)
+  if (exploreMap.getSource("results-lines")) {
+    exploreMap.getSource("results-lines").setData({ type: "FeatureCollection", features: lines });
+  } else {
+    exploreMap.addSource("results-lines", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: lines },
+    });
+    exploreMap.addLayer({
+      id: "results-lines-layer",
+      type: "line",
+      source: "results-lines",
+      paint: {
+        "line-color": color,
+        "line-width": 3.5,
+        "line-opacity": 0,
+        "line-opacity-transition": { duration: 500 },
+      },
+    });
+    exploreMap.on("click", "results-lines-layer", handleMapFeatureClick);
+    exploreMap.on("mouseenter", "results-lines-layer", () => (exploreMap.getCanvas().style.cursor = "pointer"));
+    exploreMap.on("mouseleave", "results-lines-layer", () => (exploreMap.getCanvas().style.cursor = ""));
+  }
+  exploreMap.setPaintProperty("results-lines-layer", "line-color", color);
+  requestAnimationFrame(() => exploreMap.setPaintProperty("results-lines-layer", "line-opacity", 0.95));
+
+  renderSidebar(registry);
+}
+
+function renderSidebar(features) {
+  if (!features.length) {
+    sidebar.innerHTML = `<div class="mv-sidebar-empty">No results in this view. Try panning the map or zooming out, then search again.</div>`;
+    clearSelectedMarker();
+    return;
+  }
+  sidebar.innerHTML = features
+    .slice(0, 400)
+    .map((f, i) => `
+      <div class="result-row" data-index="${i}">
+        <div class="name">${f.name}</div>
+        <div class="meta mono">${currentCategory.lineMode ? "outline" : "point"}</div>
+      </div>
+    `)
+    .join("");
+
+  sidebar.querySelectorAll(".result-row").forEach((row) => {
+    row.addEventListener("click", () => {
+      sidebar.querySelectorAll(".result-row").forEach((r) => r.classList.remove("active"));
+      row.classList.add("active");
+      row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+
+      const idx = +row.dataset.index;
+      let target = null;
+      const pointFeature = currentPointFeatures.find((pf) => pf.properties.__idx === idx);
+      if (pointFeature) {
+        target = pointFeature.geometry.coordinates;
+      } else {
+        // No-dot categories (lakes) — derive a center point from their outline(s) instead
+        const matchingLines = currentLineFeatures.filter((lf) => lf.properties.__idx === idx);
+        if (matchingLines.length) {
+          let allCoords = [];
+          matchingLines.forEach((lf) => { allCoords = allCoords.concat(lf.geometry.coordinates); });
+          target = centroidOf(allCoords);
+        }
+      }
+      if (!target) return;
+
+      exploreMap.flyTo({ center: target, zoom: 13, duration: 900 });
+      if (!currentCategory.noDot) showSelectedMarker(target, currentCategory.color);
+    });
+  });
+}
+
+// A drop-pin marker, colored to match the active category, showing exactly
+// which result is selected — replaces the previous flat circle marker.
+let selectedMarker = null;
+function pinElement(color) {
+  const el = document.createElement("div");
+  el.className = "drop-pin" + (reduceMotion ? "" : " drop-pin-animate");
+  el.innerHTML = `
+    <svg width="34" height="44" viewBox="0 0 34 44" xmlns="http://www.w3.org/2000/svg">
+      <path d="M17 0C7.6 0 0 7.6 0 17c0 12.4 17 27 17 27s17-14.6 17-27C34 7.6 26.4 0 17 0z" fill="${color}"/>
+      <circle cx="17" cy="17" r="6.5" fill="#0B1210"/>
+    </svg>
+  `;
+  return el;
+}
+function showSelectedMarker(coords, color) {
+  if (selectedMarker) selectedMarker.remove();
+  selectedMarker = new maplibregl.Marker({ element: pinElement(color), anchor: "bottom" })
+    .setLngLat(coords)
+    .addTo(exploreMap);
+}
+function clearSelectedMarker() {
+  if (selectedMarker) {
+    selectedMarker.remove();
+    selectedMarker = null;
+  }
+}
+</script>
+</body>
+</html>
